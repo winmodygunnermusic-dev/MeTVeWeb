@@ -18,7 +18,8 @@ MeTVe is a virtual cable-style online TV platform built with ASP.NET Web Forms f
 - WMP object fallback preserved for XP/Vista-era browsers.
 
 ## Setup
-1. Create SQL database from `App_Data/schema.sql` on SQL Server 2008+.
-2. Configure `MeTVeDb` in `Web.config`.
-3. Run `aspnet_regsql.exe` for Membership/Roles tables.
-4. Publish to IIS with ASP.NET v4 app pool.
+1. Create a new SQL database from `App_Data/schema.sql` on SQL Server 2008+.
+2. For an existing database, run `App_Data/migrations/002_ChannelPersistenceFix.sql` before deploying the updated web files. Resolve duplicate channel names if the migration reports them.
+3. Configure `MeTVeDb` in `Web.config`.
+4. Run `aspnet_regsql.exe` for Membership/Roles tables.
+5. Publish to IIS with an ASP.NET v4 application pool.
