@@ -93,12 +93,13 @@ public static class MeTVeRepository
 
     public static Channel GetChannel(string id)
     {
-        if (string.IsNullOrEmpty(id)) return null;
+        int channelId;
+        if (!Int32.TryParse(id, out channelId)) return null;
         using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
             SqlCommand cmd = new SqlCommand("SELECT TOP 1 Id, Name, Description, StreamUrl, SourceType, IsLive, IsNostalgiaMode FROM Channels WHERE Id=@id", conn);
-            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.Add("@id", SqlDbType.Int).Value = channelId;
             SqlDataReader reader = cmd.ExecuteReader();
             if (reader.Read())
             {
