@@ -27,7 +27,7 @@
 [WebMethod]
 public static string SaveChannel(string name, string description, string streamUrl, string sourceType, bool isLive)
 {
-  if (string.IsNullOrEmpty(name)) return "Name required";
+  if (string.IsNullOrWhiteSpace(name)) throw new System.ArgumentException("Channel name is required.");
   int id = MeTVeRepository.SaveChannel(name, description, streamUrl, sourceType, isLive);
   return "OK:" + id;
 }
@@ -41,7 +41,8 @@ function saveChannelAjax() {
   var isLive = document.getElementById('<%= chkLive.ClientID %>').checked;
 
   PageMethods.SaveChannel(name, description, stream, sourceType, isLive, function (res) {
-    meTVe.notify('Channel saved: ' + res);
+    if (res && res.indexOf('OK:') === 0) meTVe.notify('Channel saved. ID: ' + res.substring(3));
+    else meTVe.notify('Save failed: unexpected server response.');
   }, function (err) {
     meTVe.notify('Save failed: ' + err.get_message());
   });
