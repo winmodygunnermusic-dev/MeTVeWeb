@@ -20,7 +20,8 @@
     notify: function (msg) {
       var box = byId('legacyNotice');
       if (!box) { alert(msg); return; }
-      box.innerHTML = msg;
+      if (typeof box.textContent !== 'undefined') box.textContent = msg;
+      else box.innerText = msg;
     }
   };
 }(window));

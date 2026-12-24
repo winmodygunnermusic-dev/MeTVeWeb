@@ -5,6 +5,7 @@ CREATE TABLE Channels (
     StreamUrl NVARCHAR(1000) NULL,
     SourceType NVARCHAR(40) NOT NULL DEFAULT 'Playlist',
     IsLive BIT NOT NULL DEFAULT 0,
+    IsNostalgiaMode BIT NOT NULL DEFAULT 1,
     LastUpdatedUtc DATETIME NOT NULL DEFAULT GETUTCDATE()
 );
 
@@ -93,3 +94,14 @@ CREATE TABLE AdCampaigns (
     EndsUtc DATETIME NOT NULL,
     CONSTRAINT FK_AdCampaigns_Channels FOREIGN KEY (ChannelId) REFERENCES Channels(Id)
 );
+
+-- Upgrade existing databases created before IsNostalgiaMode was part of Channels.
+IF COL_LENGTH('dbo.Channels', 'IsNostalgiaMode') IS NULL
+    ALTER TABLE dbo.Channels ADD IsNostalgiaMode BIT NOT NULL CONSTRAINT DF_Channels_IsNostalgiaMode DEFAULT (1);
+GO
+
+-- Enforce duplicate-name protection at the database boundary. Resolve existing duplicate
+-- channel names before applying this index to an older database.
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_Channels_Name' AND object_id = OBJECT_ID('dbo.Channels'))
+    CREATE UNIQUE INDEX UX_Channels_Name ON dbo.Channels(Name);
+GO
