@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Configuration;
+using System.Data;
 using System.Data.SqlClient;
 
 public class Channel
@@ -11,6 +12,7 @@ public class Channel
     public string StreamUrl { get; set; }
     public string SourceType { get; set; }
     public bool IsLive { get; set; }
+    public bool IsNostalgiaMode { get; set; }
 }
 
 public class ProgramItem
@@ -33,15 +35,21 @@ public class SchedulerAlert
 
 public static class MeTVeRepository
 {
-    private static readonly string ConnStr = ConfigurationManager.ConnectionStrings["MeTVeDb"].ConnectionString;
+    private static string GetConnectionString()
+    {
+        var setting = ConfigurationManager.ConnectionStrings["MeTVeDb"];
+        if (setting == null || String.IsNullOrWhiteSpace(setting.ConnectionString))
+            throw new InvalidOperationException("The MeTVeDb connection string is not configured.");
+        return setting.ConnectionString;
+    }
 
     public static List<Channel> GetChannels()
     {
         List<Channel> channels = new List<Channel>();
-        using (SqlConnection conn = new SqlConnection(ConnStr))
+        using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
-            SqlCommand cmd = new SqlCommand("SELECT Id, Name, Description, StreamUrl, SourceType, IsLive FROM Channels ORDER BY Name", conn);
+            SqlCommand cmd = new SqlCommand("SELECT Id, Name, Description, StreamUrl, SourceType, IsLive, IsNostalgiaMode FROM Channels ORDER BY Name", conn);
             SqlDataReader reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -54,10 +62,10 @@ public static class MeTVeRepository
     public static List<Channel> GetFeaturedChannels()
     {
         List<Channel> channels = new List<Channel>();
-        using (SqlConnection conn = new SqlConnection(ConnStr))
+        using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
-            SqlCommand cmd = new SqlCommand("SELECT TOP 6 Id, Name, Description, StreamUrl, SourceType, IsLive FROM Channels ORDER BY LastUpdatedUtc DESC", conn);
+            SqlCommand cmd = new SqlCommand("SELECT TOP 6 Id, Name, Description, StreamUrl, SourceType, IsLive, IsNostalgiaMode FROM Channels ORDER BY LastUpdatedUtc DESC", conn);
             SqlDataReader reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -70,10 +78,10 @@ public static class MeTVeRepository
     public static List<Channel> GetLiveChannels()
     {
         List<Channel> channels = new List<Channel>();
-        using (SqlConnection conn = new SqlConnection(ConnStr))
+        using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
-            SqlCommand cmd = new SqlCommand("SELECT Id, Name, Description, StreamUrl, SourceType, IsLive FROM Channels WHERE IsLive = 1 ORDER BY Name", conn);
+            SqlCommand cmd = new SqlCommand("SELECT Id, Name, Description, StreamUrl, SourceType, IsLive, IsNostalgiaMode FROM Channels WHERE IsLive = 1 ORDER BY Name", conn);
             SqlDataReader reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -86,10 +94,10 @@ public static class MeTVeRepository
     public static Channel GetChannel(string id)
     {
         if (string.IsNullOrEmpty(id)) return null;
-        using (SqlConnection conn = new SqlConnection(ConnStr))
+        using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
-            SqlCommand cmd = new SqlCommand("SELECT TOP 1 Id, Name, Description, StreamUrl, SourceType, IsLive FROM Channels WHERE Id=@id", conn);
+            SqlCommand cmd = new SqlCommand("SELECT TOP 1 Id, Name, Description, StreamUrl, SourceType, IsLive, IsNostalgiaMode FROM Channels WHERE Id=@id", conn);
             cmd.Parameters.AddWithValue("@id", id);
             SqlDataReader reader = cmd.ExecuteReader();
             if (reader.Read())
@@ -108,7 +116,7 @@ public static class MeTVeRepository
     public static List<ProgramItem> GetProgramsWindow(DateTime fromUtc, DateTime toUtc)
     {
         List<ProgramItem> programs = new List<ProgramItem>();
-        using (SqlConnection conn = new SqlConnection(ConnStr))
+        using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
             SqlCommand cmd = new SqlCommand(@"SELECT p.Id, c.Name AS ChannelName, p.Title, p.Description, p.Category, p.StartTime, p.EndTime,
@@ -140,7 +148,7 @@ public static class MeTVeRepository
     public static List<SchedulerAlert> GetSchedulerAlerts()
     {
         List<SchedulerAlert> alerts = new List<SchedulerAlert>();
-        using (SqlConnection conn = new SqlConnection(ConnStr))
+        using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
             SqlCommand cmd = new SqlCommand(@"SELECT c.Name AS ChannelName,
@@ -169,18 +177,55 @@ public static class MeTVeRepository
 
     public static int SaveChannel(string name, string description, string streamUrl, string sourceType, bool isLive)
     {
-        using (SqlConnection conn = new SqlConnection(ConnStr))
+        name = (name ?? String.Empty).Trim();
+        description = (description ?? String.Empty).Trim();
+        streamUrl = (streamUrl ?? String.Empty).Trim();
+        sourceType = (sourceType ?? "Playlist").Trim();
+
+        if (name.Length < 2 || name.Length > 120)
+            throw new ArgumentException("Channel name must contain between 2 and 120 characters.", "name");
+        if (description.Length > 500)
+            throw new ArgumentException("Channel description cannot exceed 500 characters.", "description");
+        if (streamUrl.Length > 1000)
+            throw new ArgumentException("Stream URL cannot exceed 1000 characters.", "streamUrl");
+        if (sourceType != "Live" && sourceType != "Playlist" && sourceType != "Scheduled")
+            throw new ArgumentException("Unsupported channel source type.", "sourceType");
+
+        using (SqlConnection conn = new SqlConnection(GetConnectionString()))
         {
             conn.Open();
-            SqlCommand cmd = new SqlCommand(@"INSERT INTO Channels (Name, Description, StreamUrl, SourceType, IsLive, LastUpdatedUtc)
-                                              VALUES (@name, @description, @streamUrl, @sourceType, @isLive, GETUTCDATE());
-                                              SELECT CAST(SCOPE_IDENTITY() AS INT);", conn);
-            cmd.Parameters.AddWithValue("@name", name);
-            cmd.Parameters.AddWithValue("@description", description);
-            cmd.Parameters.AddWithValue("@streamUrl", streamUrl);
-            cmd.Parameters.AddWithValue("@sourceType", sourceType);
-            cmd.Parameters.AddWithValue("@isLive", isLive);
-            return Convert.ToInt32(cmd.ExecuteScalar());
+            using (SqlTransaction transaction = conn.BeginTransaction(IsolationLevel.Serializable))
+            {
+                using (SqlCommand duplicate = new SqlCommand(
+                    "SELECT COUNT(1) FROM dbo.Channels WITH (UPDLOCK, HOLDLOCK) WHERE Name = @name",
+                    conn, transaction))
+                {
+                    duplicate.Parameters.Add("@name", SqlDbType.NVarChar, 120).Value = name;
+                    if (Convert.ToInt32(duplicate.ExecuteScalar()) > 0)
+                        throw new InvalidOperationException("A channel with that name already exists.");
+                }
+
+                int channelId;
+                using (SqlCommand command = new SqlCommand(@"
+INSERT INTO dbo.Channels
+    (Name, Description, StreamUrl, SourceType, IsLive, IsNostalgiaMode, LastUpdatedUtc)
+VALUES
+    (@name, @description, @streamUrl, @sourceType, @isLive, 1, GETUTCDATE());
+SELECT CAST(SCOPE_IDENTITY() AS int);", conn, transaction))
+                {
+                    command.Parameters.Add("@name", SqlDbType.NVarChar, 120).Value = name;
+                    command.Parameters.Add("@description", SqlDbType.NVarChar, 500).Value =
+                        String.IsNullOrEmpty(description) ? (object)DBNull.Value : description;
+                    command.Parameters.Add("@streamUrl", SqlDbType.NVarChar, 1000).Value =
+                        String.IsNullOrEmpty(streamUrl) ? (object)DBNull.Value : streamUrl;
+                    command.Parameters.Add("@sourceType", SqlDbType.NVarChar, 40).Value = sourceType;
+                    command.Parameters.Add("@isLive", SqlDbType.Bit).Value = isLive;
+                    channelId = Convert.ToInt32(command.ExecuteScalar());
+                }
+
+                transaction.Commit();
+                return channelId;
+            }
         }
     }
 
@@ -193,7 +238,8 @@ public static class MeTVeRepository
             Description = Convert.ToString(reader["Description"]),
             StreamUrl = Convert.ToString(reader["StreamUrl"]),
             SourceType = Convert.ToString(reader["SourceType"]),
-            IsLive = Convert.ToBoolean(reader["IsLive"])
+            IsLive = Convert.ToBoolean(reader["IsLive"]),
+            IsNostalgiaMode = Convert.ToBoolean(reader["IsNostalgiaMode"])
         };
     }
 }
